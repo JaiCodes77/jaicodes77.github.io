@@ -1,0 +1,130 @@
+:root {
+  --ink: #000;
+  --slab: #0b110e;
+  --slab-2: #131c17;
+  --line: #22302a;
+  --text: #e4ebe6;
+  --muted: #94a59b;
+  --green: #35b07c;
+  --pale: #a5e6c6;
+  --deep: #0c4a33;
+  --gutter: clamp(1.25rem, 3.2vw, 3.25rem);
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --hero: 0;
+  --leave: 0;
+}
+/* A real damped spring, where the browser can follow one. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --spring: linear(0, 0.03, 0.107, 0.213, 0.335, 0.461, 0.583, 0.695, 0.794, 0.878, 0.945, 0.997, 1.035, 1.061, 1.076, 1.083, 1.083, 1.078, 1.071, 1.061, 1.05, 1.04, 1.03, 1.021, 1.014, 1.007, 1.002, 0.999, 0.996, 0.994, 0.993, 0.993, 0.993, 0.994, 0.994, 0.995, 0.996, 0.997, 0.998, 0.999, 1); }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+
+html {
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font-archivo), "Helvetica Neue", Arial, sans-serif;
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  scrollbar-color: var(--line) var(--ink);
+  overflow-x: clip;
+}
+
+body { font-size: 1.0625rem; line-height: 1.55; overflow-x: clip; }
+main { position: relative; z-index: 1; }
+a { color: inherit; text-decoration-color: var(--green); text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+a:hover { color: var(--pale); }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+ul, ol { list-style: none; padding: 0; }
+img, canvas, svg { display: block; }
+::selection { background: var(--green); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--pale); outline-offset: 4px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.stone { position: fixed; inset: 0; width: 100%; height: 100lvh; z-index: 0; pointer-events: none; visibility: hidden; }
+.lettering { overflow: visible; }
+/* As dark as uncut stone while the stage starts. If it never does, the letters turn green by themselves. */
+.lettering path { fill: #040806; animation: plain 1.2s 3s forwards; }
+@keyframes plain { to { fill: #17825a; } }
+[data-stone="on"] .lettering path { fill-opacity: 0; animation: none; }
+
+/* Hero */
+.hero { height: 400svh; }
+.hero {
+  --row: calc((100vw - 2 * var(--gutter)) * 0.1295);
+  --gap: clamp(0.6rem, 1.5vw, 1.4rem);
+  --jai: min(60%, calc((100svh - var(--row) - var(--gap) - 2 * var(--gutter) - 3.5rem) / 0.3584));
+}
+.hero-pin { position: sticky; top: 0; height: 100svh; overflow: clip; padding: var(--gutter); user-select: none; -webkit-user-select: none; }
+.hero-intro > p:first-child { user-select: text; -webkit-user-select: text; }
+.hero-name {
+  position: absolute; left: var(--gutter); right: var(--gutter); bottom: var(--gutter);
+  display: grid; justify-items: start; row-gap: var(--gap);
+}
+.hero-name .lettering { width: 100%; height: auto; }
+.hero-name [data-glyph="jai"] { width: var(--jai); }
+.hero-name .narrow-only { display: none; }
+.hero-intro {
+  position: absolute; right: var(--gutter); width: min(22.6em, 32vw);
+  bottom: calc(var(--gutter) + var(--row) + var(--gap));
+  font-size: clamp(1.05rem, 1.45vw, 1.9rem); line-height: 1.42; text-wrap: balance;
+  opacity: calc(1 - var(--hero) * 11); translate: 0 calc(var(--hero) * -17vh);
+}
+.hero-intro > p:first-child { animation: arrive 1.1s 0.1s var(--out) both; }
+.hero-hint { margin-top: 0.55em; color: var(--muted); visibility: hidden; display: grid; }
+.hero-hint span { grid-area: 1 / 1; transition: opacity 0.6s, translate 0.8s var(--out); }
+.hero-hint span:last-child, [data-caught] .hero-hint span:first-child { opacity: 0; }
+.hero-hint span:last-child { translate: 0 0.6em; }
+[data-caught] .hero-hint span:first-child { translate: 0 -0.6em; }
+[data-caught] .hero-hint span:last-child { opacity: 1; translate: none; transition-delay: 0.25s; }
+[data-stone="on"] .hero-hint { visibility: visible; animation: arrive 1.2s 2.4s var(--out) both; }
+@keyframes arrive { from { opacity: 0; translate: 0 0.6em; } }
+.hero-statement {
+  position: absolute; inset: 0; margin: auto; height: fit-content; padding-inline: var(--gutter); max-width: 20ch;
+  font-size: clamp(1.95rem, 4.5vw, 4.6rem); font-stretch: 112%; font-weight: 640; line-height: 1.04; letter-spacing: -0.022em; text-wrap: balance; text-align: center;
+  opacity: calc(1 - var(--leave) * 3);
+}
+.line { display: block; text-wrap: balance; }
+.word {
+  --k: clamp(0, calc((var(--hero) - 0.59 - var(--i) * 0.0065) * 14), 1);
+  display: inline-block; opacity: var(--k); translate: 0 calc((1 - var(--k)) * 0.45em); transition: color 0.5s;
+}
+[data-hold="press"] [data-part="press"], [data-hold="hold"] [data-part="hold"], [data-hold="go"] [data-part="go"] { color: #6fe0ac; transition-duration: 0.08s; }
+
+/* Sits over the black hole so it can be picked up. The stage moves it and scales it by the hole's radius. */
+.grip { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; visibility: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+[data-carrying], [data-carrying] * { cursor: grabbing !important; }
+
+@media (max-width: 760px), (max-aspect-ratio: 4/5) {
+  .hero-name .wide-only { display: none; }
+  .hero-name .narrow-only { display: block; }
+  .hero { --jai: 100%; }
+  .hero-intro { left: var(--gutter); right: var(--gutter); width: auto; bottom: auto; top: 5.5rem; font-size: 1.12rem; }
+}
+
+/* No motion wanted, or no WebGL to draw it with. */
+@media (prefers-reduced-motion: reduce) {
+  .hero { height: auto; }
+  .hero-pin { position: relative; height: auto; overflow: visible; padding: 0; }
+  .hero-pin::before { content: ""; display: block; height: 100svh; }
+  .hero-name { bottom: auto; top: calc(100svh - var(--gutter)); translate: 0 -100%; }
+  .hero-intro { bottom: auto; top: calc(100svh - var(--gutter) - var(--row) - var(--gap)); translate: 0 -100%; opacity: 1; }
+  .hero-statement { position: static; padding-block: 14vh; opacity: 1; }
+  .word { --k: 1; }
+  .hero-hint { display: none; }
+}
+:root[data-flat] .hero { height: auto; }
+:root[data-flat] .hero-pin { position: relative; height: auto; overflow: visible; padding: 0; }
+:root[data-flat] .hero-pin::before { content: ""; display: block; height: 100svh; }
+:root[data-flat] .hero-name { bottom: auto; top: calc(100svh - var(--gutter)); translate: 0 -100%; }
+:root[data-flat] .hero-intro { bottom: auto; top: calc(100svh - var(--gutter) - var(--row) - var(--gap)); translate: 0 -100%; opacity: 1; }
+:root[data-flat] .hero-statement { position: static; padding-block: 14vh; opacity: 1; }
+:root[data-flat] .word { --k: 1; }
+:root[data-flat] .hero-hint { display: none; }
+:root[data-flat] .lettering path { fill: #17825a; }
