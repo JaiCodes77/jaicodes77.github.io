@@ -29,29 +29,31 @@ void main() {
   vec2 at = bent(px) + push.xy;
 
   float d = letters(at);
-  if (d < -6. * max(uZoom, 1.) || b < CRIT) { outColor = vec4(0.); return; }
-
   // One device px of edge, however much the lens stretches or squeezes the letter.
-  float grade = max(length(vec2(dFdx(d), dFdy(d))), .3 / uScale);
+  float grade = clamp(length(vec2(dFdx(d), dFdy(d))), .3 / uScale, 12.);
+  if (d < -12. || d < -2.5 * grade || b < CRIT) { outColor = vec4(0.); return; }
+
   float cover = smoothstep(-.7, .7, d / grade) * smoothstep(CRIT + .05, CRIT + .8, b);
 
   vec2 p = grain(at);
   float h = field(p, grain(uPointer)) + push.z * .10;
   vec3 stone = malachite(p, h, vec2(dFdx(h), -dFdy(h)), px, push.z);
 
-  vec2 x = vec2(1.5, 0.);
-  vec2 gd = vec2(letters(bent(px + x.xy) + push.xy) - letters(bent(px - x.xy) + push.xy),
-                 letters(bent(px + x.yx) + push.xy) - letters(bent(px - x.yx) + push.xy));
-  vec2 nd = gd / max(length(gd), 1e-4);
-  vec2 toLight = normalize(uPointer - px + .001);
   float rim = smoothstep(4.5, 0., d) * smoothstep(3., 1., uZoom);
-  float lit = dot(nd, normalize(vec2(.35, .9) - toLight * .5));
-  stone = stone * (1. - rim * .5 * max(-lit, 0.)) + vec3(.45, .80, .62) * rim * .42 * max(lit, 0.);
-
-  // The disc lights whatever it passes, edges first.
   float shine = uShine * exp(-max(b - CRIT, 0.) * .36);
-  stone *= 1. + 1.5 * shine;
-  stone += vec3(.42, .92, .68) * shine * rim * max(dot(nd, away / max(length(away), 1.)), 0.) * 1.6;
+  if (rim > .001) {
+    vec2 x = vec2(1.5, 0.);
+    vec2 gd = vec2(letters(bent(px + x.xy) + push.xy) - letters(bent(px - x.xy) + push.xy),
+                   letters(bent(px + x.yx) + push.xy) - letters(bent(px - x.yx) + push.xy));
+    vec2 nd = gd / max(length(gd), 1e-4);
+    vec2 toLight = normalize(uPointer - px + .001);
+    float lit = dot(nd, normalize(vec2(.35, .9) - toLight * .5));
+    stone = stone * (1. - rim * .5 * max(-lit, 0.)) + vec3(.45, .80, .62) * rim * .42 * max(lit, 0.);
+    stone *= 1. + 1.5 * shine;
+    stone += vec3(.42, .92, .68) * shine * rim * max(dot(nd, away / max(length(away), 1.)), 0.) * 1.6;
+  } else {
+    stone *= 1. + 1.5 * shine;
+  }
 
   float grow = clamp((uFront.z - dot(at, uFront.xy)) / uFront.w, 0., 1.);
   grow = 1. - pow(1. - grow, 2.2);

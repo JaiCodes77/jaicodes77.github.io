@@ -31,23 +31,26 @@ float smoothCrossing(float b, float turned) {
 
 // Noise that wraps in x every "around" cells, so the disc has no seam.
 float loop(vec2 p, float around) {
-  vec2 i = floor(p), f = fract(p);
+  vec2 i = floor(p), f = p - i;
   f = f * f * (3. - 2. * f);
   float x0 = mod(i.x, around), x1 = mod(i.x + 1., around);
-  return mix(mix(hash2(vec2(x0, i.y)).x, hash2(vec2(x1, i.y)).x, f.x),
-             mix(hash2(vec2(x0, i.y + 1.)).x, hash2(vec2(x1, i.y + 1.)).x, f.x), f.y);
+  return mix(mix(hash12(vec2(x0, i.y)), hash12(vec2(x1, i.y)), f.x),
+             mix(hash12(vec2(x0, i.y + 1.)), hash12(vec2(x1, i.y + 1.)), f.x), f.y);
 }
 
 float fine(float w) { return 1. - smoothstep(.22, .65, w); }
 
 // Streaks in the gas. "grade" is radii per device px, used to drop detail too small to draw.
 float swirl(float r, float a, float age, float seed, float grade) {
-  float t = (a - 4.4 * pow(r, -1.5) * age + seed) / TAU;
+  float t = (a - 4.4 * inversesqrt(r * r * r) * age + seed) / TAU;
   float y = r + .16 * (loop(vec2(t * 5., r * 1.1 + seed * 9.), 5.) - .5);
   float n = loop(vec2(t * 7., y * 2.3 + seed * 20.), 7.) * .50;
-  n += mix(.5, loop(vec2(t * 16., y * 6.1 + 11.), 16.), fine(6.1 * grade)) * .27;
-  n += mix(.5, loop(vec2(t * 34., y * 15. + 37.), 34.), fine(15. * grade)) * .15;
-  return n + mix(.5, loop(vec2(t * 64., y * 37. + 5.), 64.), fine(37. * grade)) * .08;
+  float f1 = fine(6.1 * grade);
+  n += (f1 > .001 ? mix(.5, loop(vec2(t * 16., y * 6.1 + 11.), 16.), f1) : .5) * .27;
+  float f2 = fine(15. * grade);
+  n += (f2 > .001 ? mix(.5, loop(vec2(t * 34., y * 15. + 37.), 34.), f2) : .5) * .15;
+  float f3 = fine(37. * grade);
+  return n + (f3 > .001 ? mix(.5, loop(vec2(t * 64., y * 37. + 5.), 64.), f3) : .5) * .08;
 }
 
 vec3 glow(float t) {
@@ -86,7 +89,8 @@ vec4 gas(float r, vec3 at, vec3 normal, float grade, float lip, float hot) {
 // Which bit of the flat stone ends up at this point of the disc, once it has been wound and pulled in.
 vec2 origin(float r, vec3 at, vec3 normal, float c, float s) {
   vec2 v = vec2(at.x, at.y * normal.z - at.z * normal.y);
-  float turn = uWind * pow(max(r, 1.), -1.5);
+  float rm = max(r, 1.);
+  float turn = uWind * inversesqrt(rm * rm * rm);
   float cw = cos(turn), sw = sin(turn);
   v = vec2(cw * v.x + sw * v.y, cw * v.y - sw * v.x) * sqrt(1. + uSink / (r * r));
   return grain(uHole.xy + uHole.z * vec2(c * v.x + s * v.y, s * v.x - c * v.y));
@@ -107,7 +111,8 @@ vec3 heated(vec3 stone, float r, vec3 at, vec3 normal, float lip) {
 
 void main() {
   vec2 px = here();
-  vec2 q = (px + wave(px).xy * .7 - uHole.xy) / uHole.z;
+  vec3 wv = wave(px);
+  vec2 q = (px + wv.xy * .7 - uHole.xy) / uHole.z;
   float b = max(length(q), 1e-3);
   float c = cos(uHole.w), s = sin(uHole.w);
   vec2 e = vec2(c * q.x + s * q.y, s * q.x - c * q.y) / b;   // across the screen, level with the disc, y up
@@ -126,43 +131,56 @@ void main() {
   // The stone lies in the plane of the disc. With a tiny hole and no tilt this is just the flat stone on the screen.
   // It runs further in than gas can, and draws back as it burns.
   float lip = mix(1.62, INNER, smoothstep(.1, .8, uGas));
+  float hot0 = smoothstep(0., 1., uGas * 2.1 - 1.1 * smoothstep(INNER, 11., r.x));
   vec3 stone = vec3(0.), under = vec3(0.);
   if (uGas < 1.) {
-    float near = smoothCrossing(b, first);
-    vec3 at = near * (cos(first) * vec3(0., 0., 1.) + sin(first) * vec3(e, 0.));
-    vec2 p = origin(near, at, normal, c, s);
-    float h = field(p, grain(uPointer));
-    stone = heated(malachite(p, h, vec2(dFdx(h), -dFdy(h)), px, wave(px).z) * uDim, near, at, normal, lip);
-    if (r.y < 30. && b < 6.) {
-      at = r.y * (cos(first + PI) * vec3(0., 0., 1.) + sin(first + PI) * vec3(e, 0.));
-      p = origin(r.y, at, normal, c, s);
+    // Only evaluate stone where it is outside the lip margin and not fully replaced by hot gas.
+    if (r.x > lip - .15 && hot0 < .999) {
+      float near = smoothCrossing(b, first);
+      vec3 at = near * (cos(first) * vec3(0., 0., 1.) + sin(first) * vec3(e, 0.));
+      vec2 p = origin(near, at, normal, c, s);
+      float h = field(p, grain(uPointer));
+      stone = heated(malachite(p, h, vec2(dFdx(h), -dFdy(h)), px, wv.z) * uDim, near, at, normal, lip);
+    }
+    if (uGas < .35 && r.y < 30. && r.y > lip && b < 6. && squeezed > .001) {
+      vec3 at = r.y * (cos(first + PI) * vec3(0., 0., 1.) + sin(first + PI) * vec3(e, 0.));
+      vec2 p = origin(r.y, at, normal, c, s);
       under = heated(malachite(p, field(p, grain(uPointer)), vec2(grade.y * uHole.z / uUnit, 0.), px, 0.) * uDim, r.y, at, normal, lip) * .7;
     }
   }
 
   for (int i = 0; i < 2; i++) {
+    if (clear < .002) break;
     float turned = first + float(i) * PI;
     float ri = i == 0 ? r.x : r.y;
-    if (ri > 1e4 || turned > TURN) continue;
-    vec3 at = ri * (cos(turned) * vec3(0., 0., 1.) + sin(turned) * vec3(e, 0.));
-    // The gas lights from the inside out.
-    float hot = smoothstep(0., 1., uGas * 2.1 - 1.1 * smoothstep(INNER, 11., ri));
     float keep = i == 1 ? squeezed : 1.;
-    vec4 g = hot > 0. ? gas(ri, at, normal, i == 0 ? grade.x : grade.y, lip, hot) * hot * keep : vec4(0.);
+    if (ri > 1e4 || turned > TURN || keep <= .001) continue;
+    // The gas lights from the inside out.
+    float hot = i == 0 ? hot0 : smoothstep(0., 1., uGas * 2.1 - 1.1 * smoothstep(INNER, 11., ri));
     float rock = (1. - hot) * smoothstep(lip, lip + .10, ri) * keep * (i == 1 ? 1. - smoothstep(0., .35, uGas) : 1.);
+    vec4 g = vec4(0.);
+    if (hot > .001 && ri > lip && ri < uReach) {
+      vec3 at = ri * (cos(turned) * vec3(0., 0., 1.) + sin(turned) * vec3(e, 0.));
+      g = gas(ri, at, normal, i == 0 ? grade.x : grade.y, lip, hot) * hot * keep;
+    }
     shine += clear * g.rgb;
     solid += clear * rock * (i == 0 ? stone : under);
     clear *= 1. - min(g.a + rock, 1.);
   }
 
   float awake = smoothstep(0., .5, uGas);
-  float halo = exp(-length(vec2(e.x, e.y * mix(1., 2.1, sin(uTilt)))) * b * .34);
-  shine += vec3(.015, .13, .08) * halo * uPower * awake * smoothstep(CRIT * .6, CRIT * 1.5, b) * (1. - smoothstep(uReach - 1., uReach + 2.3, b));
+  if (awake > .001 && b > CRIT * .6 && b < uReach + 2.3) {
+    float halo = exp(-length(vec2(e.x, e.y * mix(1., 2.1, sin(uTilt)))) * b * .34);
+    shine += vec3(.015, .13, .08) * halo * uPower * awake * smoothstep(CRIT * .6, CRIT * 1.5, b) * (1. - smoothstep(uReach - 1., uReach + 2.3, b));
+  }
 
   float shadow = 1. - smoothstep(-1., 1., (b - CRIT) * uHole.z * uScale);
   // Light that circled the hole more than once lands in a ring thinner than a pixel, so draw it as a line.
-  float ring = exp(-pow((b - CRIT * 1.004) * uHole.z / .85, 2.));
-  shine += vec3(.42, .92, .70) * ring * clear * mix(.25, uPower, awake) * smoothstep(1.5, 12., uHole.z) * (.40 - .34 * e.x * sin(uTilt));
+  float ringD = (b - CRIT * 1.004) * uHole.z / .85;
+  if (abs(ringD) < 3.5) {
+    float ring = exp(-ringD * ringD);
+    shine += vec3(.42, .92, .70) * ring * clear * mix(.25, uPower, awake) * smoothstep(1.5, 12., uHole.z) * (.40 - .34 * e.x * sin(uTilt));
+  }
   clear *= 1. - shadow;
 
   vec3 col = 1. - exp(-2.1 * shine) + solid;

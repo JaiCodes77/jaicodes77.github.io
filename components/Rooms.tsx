@@ -54,7 +54,7 @@ export function Rooms() {
           <button type="button" onClick={() => setOpen(i)} onFocus={() => setOpen(i)} aria-expanded={open === i}>
             <img
               src={`/proxies/${r.id}.webp`} srcSet={`/proxies/${r.id}-small.webp 1100w, /proxies/${r.id}.webp 2200w`} sizes="(max-width: 760px) 640px, (max-width: 1360px) 78vw, 1090px"
-              alt={`${r.name}'s room at night`} loading="lazy" style={{ objectPosition: r.focus }}
+              alt={`${r.name}'s room at night`} loading="lazy" decoding="async" style={{ objectPosition: r.focus }}
             />
             <span className="room-label">
               <strong>{r.name}</strong>

@@ -137,12 +137,13 @@ export function ProxyJump() {
     ctx.clearRect(0, 0, w, h);
     const shown = g.blocks.map((b, i) => ({ b, i })).filter(({ i }) => i >= g.at - 3);
     shown.sort((a, z) => a.b.x + a.b.y - (z.b.x + z.b.y));
+    const dpr = Math.min(devicePixelRatio || 1, 2);
     for (const { b, i } of shown) {
       b.age += dt;
       const drop = (1 - Math.min(1, b.age / 0.5)) ** 3 * 0.9;
       const press = i === g.at ? (g.phase === "charge" ? 0.12 * (g.charge / FULL_CHARGE) : 0) + g.squash * 0.05 : 0;
       ctx.globalAlpha = i < g.at ? Math.max(0, 0.75 - (g.at - i) * 0.22) : Math.min(1, b.age / 0.35);
-      drawBlock(ctx, iso, b, -press + drop, S);
+      drawBlock(ctx, iso, b, -press + drop, S, dpr);
       if (i === g.at && g.ring < 1) {
         const [cx, cy] = iso(b.x, b.y);
         ctx.globalAlpha = 1 - g.ring;
@@ -182,12 +183,39 @@ export function ProxyJump() {
 }
 
 type Iso = (x: number, y: number, z?: number) => [number, number];
+type BlockSprite = { key: string; canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number };
+const spriteCache = new WeakMap<Block, BlockSprite>();
 
-function drawBlock(ctx: CanvasRenderingContext2D, iso: Iso, b: Block, lift: number, S: number) {
+function getBlockSprite(b: Block, S: number, dpr: number): BlockSprite {
+  const bucket = Math.round(S * 2) / 2;
+  const key = `${bucket}:${dpr}`;
+  const cached = spriteCache.get(b);
+  if (cached && cached.key === key) return cached;
+
   const r = b.size / 2;
   const depth = 0.42;
-  const [cx, cy] = iso(b.x, b.y, lift);
-  const side = ctx.createLinearGradient(cx - r * S, 0, cx + r * S, 0);
+  const halfW = Math.ceil(r * bucket * 1.74) + 4;
+  const topH = Math.ceil(r * bucket) + 4;
+  const botH = Math.ceil(r * bucket + depth * bucket) + 4;
+  const w = halfW * 2;
+  const h = topH + botH;
+  const ox = halfW;
+  const oy = topH;
+
+  const off = document.createElement("canvas");
+  off.width = Math.max(1, Math.round(w * dpr));
+  off.height = Math.max(1, Math.round(h * dpr));
+  const ctx = off.getContext("2d")!;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const cx = ox;
+  const cy = oy;
+  const localIso = (dx: number, dy: number): [number, number] => [
+    cx + (dx - dy) * 0.866 * bucket,
+    cy + (dx + dy) * 0.5 * bucket,
+  ];
+
+  const side = ctx.createLinearGradient(cx - r * bucket, 0, cx + r * bucket, 0);
   side.addColorStop(0, "#0d3a29");
   side.addColorStop(0.5, "#06180f");
   side.addColorStop(1, "#030b07");
@@ -195,23 +223,23 @@ function drawBlock(ctx: CanvasRenderingContext2D, iso: Iso, b: Block, lift: numb
   const top = new Path2D();
   const wall = new Path2D();
   if (b.round) {
-    const rx = r * S * 1.225;
+    const rx = r * bucket * 1.225;
     const ry = rx * 0.577;
     top.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    wall.ellipse(cx, cy + depth * S, rx, ry, 0, 0, Math.PI);
+    wall.ellipse(cx, cy + depth * bucket, rx, ry, 0, 0, Math.PI);
     wall.lineTo(cx - rx, cy);
     wall.ellipse(cx, cy, rx, ry, 0, Math.PI, 0, true);
     wall.closePath();
   } else {
-    const p = [iso(b.x - r, b.y - r, lift), iso(b.x + r, b.y - r, lift), iso(b.x + r, b.y + r, lift), iso(b.x - r, b.y + r, lift)];
+    const p = [localIso(-r, -r), localIso(r, -r), localIso(r, r), localIso(-r, r)];
     p.forEach(([x, y], i) => (i ? top.lineTo(x, y) : top.moveTo(x, y)));
     top.closePath();
     wall.moveTo(...p[3]);
     wall.lineTo(...p[2]);
     wall.lineTo(...p[1]);
-    wall.lineTo(p[1][0], p[1][1] + depth * S);
-    wall.lineTo(p[2][0], p[2][1] + depth * S);
-    wall.lineTo(p[3][0], p[3][1] + depth * S);
+    wall.lineTo(p[1][0], p[1][1] + depth * bucket);
+    wall.lineTo(p[2][0], p[2][1] + depth * bucket);
+    wall.lineTo(p[3][0], p[3][1] + depth * bucket);
     wall.closePath();
   }
   ctx.fillStyle = side;
@@ -219,21 +247,21 @@ function drawBlock(ctx: CanvasRenderingContext2D, iso: Iso, b: Block, lift: numb
 
   ctx.save();
   ctx.clip(top);
-  const ox = cx + Math.sin(b.seed * 3.1) * r * S * 0.55;
-  const oy = cy + Math.cos(b.seed * 2.3) * r * S * 0.3;
+  const mx = cx + Math.sin(b.seed * 3.1) * r * bucket * 0.55;
+  const my = cy + Math.cos(b.seed * 2.3) * r * bucket * 0.3;
   for (let k = 30; k >= 0; k--) {
-    const R = (k + 0.5 + 0.4 * Math.sin(b.seed * 5 + k * 2.3)) * S * 0.036;
+    const R = (k + 0.5 + 0.4 * Math.sin(b.seed * 5 + k * 2.3)) * bucket * 0.036;
     const turn = b.seed + k * 0.07;
     ctx.fillStyle = BANDS[(k * 5 + Math.floor(b.seed * 7)) % BANDS.length];
     ctx.beginPath();
     for (let a = 0; a < 40; a++) {
       const th = (a / 40) * Math.PI * 2;
       const rr = R * (1 + 0.17 * Math.sin(th * 2 + turn) + 0.08 * Math.sin(th * 3 - turn * 1.7) + 0.035 * Math.sin(th * 7 + turn));
-      ctx.lineTo(ox + Math.cos(th) * rr * 1.5, oy + Math.sin(th) * rr * 0.87);
+      ctx.lineTo(mx + Math.cos(th) * rr * 1.5, my + Math.sin(th) * rr * 0.87);
     }
     ctx.fill();
   }
-  const sheen = ctx.createLinearGradient(cx - r * S, cy - r * S * 0.5, cx + r * S, cy + r * S * 0.5);
+  const sheen = ctx.createLinearGradient(cx - r * bucket, cy - r * bucket * 0.5, cx + r * bucket, cy + r * bucket * 0.5);
   sheen.addColorStop(0.2, "rgba(210,255,232,0)");
   sheen.addColorStop(0.42, "rgba(210,255,232,.2)");
   sheen.addColorStop(0.62, "rgba(210,255,232,0)");
@@ -244,6 +272,16 @@ function drawBlock(ctx: CanvasRenderingContext2D, iso: Iso, b: Block, lift: numb
   ctx.strokeStyle = "rgba(165,230,198,.35)";
   ctx.lineWidth = 1;
   ctx.stroke(top);
+
+  const sprite = { key, canvas: off, w, h, ox, oy };
+  spriteCache.set(b, sprite);
+  return sprite;
+}
+
+function drawBlock(ctx: CanvasRenderingContext2D, iso: Iso, b: Block, lift: number, S: number, dpr: number) {
+  const [cx, cy] = iso(b.x, b.y, lift);
+  const sp = getBlockSprite(b, S, dpr);
+  ctx.drawImage(sp.canvas, cx - sp.ox, cy - sp.oy, sp.w, sp.h);
 }
 
 function drawPawn(ctx: CanvasRenderingContext2D, x: number, y: number, S: number, squash: number, turn: number) {

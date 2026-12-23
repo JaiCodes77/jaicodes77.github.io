@@ -8,6 +8,8 @@ import { clamp, ease, mix, smooth } from "@/lib/math";
 
 type Home = Spot & { radius: number };
 const PARKED = { x: -1e4, y: -1e4, radius: 1, roll: 0, tilt: 1.4 };
+/** Cap total backing pixels so high-DPI desktop displays stay smooth on integrated GPUs. */
+const MAX_PIXELS = 2_400_000;
 
 export function Stage() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -31,7 +33,8 @@ export function Stage() {
 
     let vw = 0;
     let vh = 0;
-    let quality = Math.min(devicePixelRatio || 1, 1.5);
+    let qualityScale = 1;
+    let quality = 1;
     let sized = "";
     let builtFor = 0;
     let stacked = false;
@@ -70,17 +73,23 @@ export function Stage() {
       }
     };
 
-    const resize = () => {
-      vw = innerWidth;
-      vh = canvas.clientHeight || innerHeight;
-      const w = Math.round(vw * quality);
-      const h = Math.round(vh * quality);
+    const resizeBuffers = () => {
+      const base = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(MAX_PIXELS / Math.max(1, vw * vh)));
+      quality = Math.max(0.5, base * qualityScale);
+      const w = Math.max(1, Math.round(vw * quality));
+      const h = Math.max(1, Math.round(vh * quality));
       if (sized !== `${w} ${h}`) {
         sized = `${w} ${h}`;
         canvas.width = w;
         canvas.height = h;
         stage.resize(w, h);
       }
+    };
+
+    const resize = () => {
+      vw = innerWidth;
+      vh = canvas.clientHeight || innerHeight;
+      resizeBuffers();
       place();
       if (builtFor !== vw) {
         builtFor = vw;
@@ -160,6 +169,7 @@ export function Stage() {
     let flare = 0;
     let noticed = 0;
     let written = "";
+    const gripCache = new WeakMap<HTMLElement, { vis: string; tf: string }>();
 
     const wake = () => {
       if (raf) return;
@@ -195,6 +205,17 @@ export function Stage() {
       last = now;
       const t = now / 1000;
 
+      const readyState = stage.ready();
+      if (readyState === "pending") {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      if (readyState === "failed") {
+        html.dataset.flat = "";
+        canvas.style.visibility = "hidden";
+        return;
+      }
+
       const scene = letters.scenes.find((s) => {
         const r = s.section.getBoundingClientRect();
         return r.bottom > (s.name === "hero" ? -vh * 0.25 : 0) && r.top < vh;
@@ -207,14 +228,15 @@ export function Stage() {
       if (!scene || !scene.sdf) return;
       const { sdf, name } = scene;
 
-      // Drop resolution on machines that cannot keep up.
-      if (raw < 200 && ++frames > 20) {
-        slow = slow * 0.95 + raw * 0.05;
-        if (frames > 80 && slow > 24 && quality > 0.6) {
-          quality *= 0.78;
+      // Drop resolution smoothly on machines that still cannot keep up (without layout reflow).
+      if (raw > 0 && raw < 250 && ++frames > 15) {
+        const sample = Math.min(raw, 80);
+        slow = slow ? slow * 0.92 + sample * 0.08 : sample;
+        if (frames > 50 && slow > 22 && qualityScale > 0.55) {
+          qualityScale *= 0.82;
           frames = 0;
           slow = 0;
-          resize();
+          resizeBuffers();
         }
       }
 
@@ -260,7 +282,8 @@ export function Stage() {
         // Hurry the entrance along for anyone who scrolls straight past it.
         seen.hero = Math.min(1, seen.hero + (dt / 2.8) * (1 + Math.max(0, progress) * 25));
         const goal = still || around.height <= vh * 1.2 ? 0 : clamp(-around.top / (around.height - vh));
-        progress = progress < 0 ? goal : progress + (goal - progress) * ease(11, dt);
+        if (progress < 0 || Math.abs(goal - progress) < 0.00025) progress = goal;
+        else progress += (goal - progress) * ease(11, dt);
         const leave = still ? 0 : clamp((vh - around.bottom) / (vh * 1.2));
 
         const full = (Math.hypot(vw, vh) / 2 / (sdf.deepest.depth * 0.82)) * 1.05;
@@ -309,11 +332,13 @@ export function Stage() {
         }
         v.sky = { fade: Math.min(1, seen.hero * 2.4) * (1 - smooth(0.55, 1, leave)), drift, from: -1e4 };
 
-        const write = `${progress.toFixed(4)} ${leave.toFixed(3)}`;
+        const heroStr = progress.toFixed(3);
+        const leaveStr = leave.toFixed(3);
+        const write = `${heroStr} ${leaveStr}`;
         if (pin && write !== written) {
           written = write;
-          pin.style.setProperty("--hero", progress.toFixed(4));
-          pin.style.setProperty("--leave", leave.toFixed(3));
+          pin.style.setProperty("--hero", heroStr);
+          pin.style.setProperty("--leave", leaveStr);
         }
       } else {
         origin = around.top;
@@ -346,8 +371,21 @@ export function Stage() {
       for (const s of letters.scenes) {
         const g = s.name === name ? gripped : null;
         if (!s.grip) continue;
-        s.grip.style.visibility = g ? "visible" : "hidden";
-        if (g) s.grip.style.transform = `translate(${g.x - (s.name === "contact" ? around.left : 0)}px, ${g.y - (s.name === "contact" ? around.top : 0)}px) scale(${g.radius})`;
+        const vis = g ? "visible" : "hidden";
+        const tf = g ? `translate(${(g.x - (s.name === "contact" ? around.left : 0)).toFixed(1)}px, ${(g.y - (s.name === "contact" ? around.top : 0)).toFixed(1)}px) scale(${g.radius.toFixed(2)})` : "";
+        let prev = gripCache.get(s.grip);
+        if (!prev) {
+          prev = { vis: "", tf: "" };
+          gripCache.set(s.grip, prev);
+        }
+        if (prev.vis !== vis) {
+          prev.vis = vis;
+          s.grip.style.visibility = vis;
+        }
+        if (g && prev.tf !== tf) {
+          prev.tf = tf;
+          s.grip.style.transform = tf;
+        }
       }
 
       stage.draw(v);
@@ -380,6 +418,7 @@ export function Stage() {
       raf = -1;
       clearTimeout(calm);
       letters.dispose();
+      stage.dispose();
       removeEventListener("resize", resize);
       removeEventListener("scroll", wake);
       removeEventListener("pointermove", move);

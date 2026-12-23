@@ -1,5 +1,5 @@
 import { dither } from "./chunks";
-import { cover, discard, link, target, uniforms, type Target } from "./webgl";
+import { compile, cover, discard, finalize, target, uniforms, type PendingProgram, type Target } from "./webgl";
 
 const top = `#version 300 es
 precision highp float;
@@ -7,7 +7,7 @@ uniform sampler2D uFrom;
 uniform vec2 uStep;
 out vec4 outColor;`;
 
-// Alpha in the scene says how much a pixel gives off light, as opposed to being lit.
+// 5-tap bilinear downsample (center + 4 corners). Alpha marks emissive pixels on the first pass.
 const downFrag = `${top}
 uniform float uFirst;
 vec3 at(vec2 uv, float x, float y) {
@@ -17,22 +17,19 @@ vec3 at(vec2 uv, float x, float y) {
 }
 void main() {
   vec2 uv = gl_FragCoord.xy * uStep * 2.;
-  vec3 c = at(uv, 0., 0.) * .125;
+  vec3 c = at(uv, 0., 0.) * .5;
   c += (at(uv, -1., -1.) + at(uv, 1., -1.) + at(uv, -1., 1.) + at(uv, 1., 1.)) * .125;
-  c += (at(uv, -2., 0.) + at(uv, 2., 0.) + at(uv, 0., -2.) + at(uv, 0., 2.)) * .0625;
-  c += (at(uv, -2., -2.) + at(uv, 2., -2.) + at(uv, -2., 2.) + at(uv, 2., 2.)) * .03125;
   outColor = vec4(c, 1.);
 }`;
 
+// 4-tap bilinear tent upsample.
 const upFrag = `${top}
 uniform float uGain;
 vec3 at(vec2 uv, float x, float y) { return texture(uFrom, uv + uStep * vec2(x, y)).rgb; }
 void main() {
   vec2 uv = gl_FragCoord.xy * uStep * .5;
-  vec3 c = at(uv, 0., 0.) * 4.;
-  c += (at(uv, -1., 0.) + at(uv, 1., 0.) + at(uv, 0., -1.) + at(uv, 0., 1.)) * 2.;
-  c += at(uv, -1., -1.) + at(uv, 1., -1.) + at(uv, -1., 1.) + at(uv, 1., 1.);
-  outColor = vec4(c / 16. * uGain, 1.);
+  vec3 c = at(uv, -.5, -.5) + at(uv, .5, -.5) + at(uv, -.5, .5) + at(uv, .5, .5);
+  outColor = vec4(c * (.25 * uGain), 1.);
 }`;
 
 const lastFrag = `${top}${dither}
@@ -47,13 +44,17 @@ void main() {
 
 /** Spreads the light of the scene and puts the result on the canvas. */
 export function createBloom(gl: WebGL2RenderingContext) {
-  const down = link(gl, cover, downFrag);
-  const up = link(gl, cover, upFrag);
-  const last = link(gl, cover, lastFrag);
-  if (!down || !up || !last) return null;
-  const d = uniforms(gl, down);
-  const u = uniforms(gl, up);
-  const l = uniforms(gl, last);
+  const pending: PendingProgram[] = [
+    compile(gl, cover, downFrag),
+    compile(gl, cover, upFrag),
+    compile(gl, cover, lastFrag),
+  ];
+  let down: WebGLProgram | null = null;
+  let up: WebGLProgram | null = null;
+  let last: WebGLProgram | null = null;
+  let d: Record<string, WebGLUniformLocation | null> = {};
+  let u: Record<string, WebGLUniformLocation | null> = {};
+  let l: Record<string, WebGLUniformLocation | null> = {};
   let levels: Target[] = [];
 
   const use = (from: Target, to: Target | null, width: number, height: number) => {
@@ -64,12 +65,24 @@ export function createBloom(gl: WebGL2RenderingContext) {
   };
 
   return {
+    pending,
+    finalize() {
+      down = finalize(gl, pending[0]);
+      up = finalize(gl, pending[1]);
+      last = finalize(gl, pending[2]);
+      if (!down || !up || !last) return false;
+      d = uniforms(gl, down);
+      u = uniforms(gl, up);
+      l = uniforms(gl, last);
+      return true;
+    },
     resize(width: number, height: number) {
       levels.forEach((t) => discard(gl, t));
       levels = [];
-      for (let w = width >> 1, h = height >> 1; levels.length < 6 && Math.min(w, h) > 8; w >>= 1, h >>= 1) levels.push(target(gl, w, h));
+      for (let w = width >> 1, h = height >> 1; levels.length < 6 && Math.min(w, h) > 8; w >>= 1, h >>= 1) levels.push(target(gl, w, h, "bloom"));
     },
     draw(scene: Target, gain: number) {
+      if (!down || !up || !last) return;
       gl.disable(gl.BLEND);
       gl.disable(gl.SCISSOR_TEST);
       if (gain > 0) {
@@ -105,6 +118,13 @@ export function createBloom(gl: WebGL2RenderingContext) {
       gl.uniform2f(l.uStep, 1 / scene.width, 1 / scene.height);
       gl.uniform1f(l.uGain, levels.length ? gain : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    dispose() {
+      levels.forEach((t) => discard(gl, t));
+      levels = [];
+      if (down) gl.deleteProgram(down);
+      if (up) gl.deleteProgram(up);
+      if (last) gl.deleteProgram(last);
     },
   };
 }

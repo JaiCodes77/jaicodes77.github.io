@@ -6,34 +6,39 @@ uniform vec2 uDrift;
 uniform float uFrom;     // no stars above this line
 
 vec3 hash3(vec2 p) {
-  vec3 q = vec3(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)), dot(p, vec2(419.2, 371.9)));
-  return fract(sin(q) * 43758.5453);
+  vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+  p3 += dot(p3, p3.yxz + 33.33);
+  return fract((p3.xxy + p3.yzz) * p3.zyx);
 }
 
 float stars(vec2 p, float cell, float keep, float size) {
-  vec2 c = floor(p / cell), f = fract(p / cell);
+  vec2 inv = p / cell;
+  vec2 c = floor(inv), f = inv - c;
   vec3 h = hash3(c);
   if (h.z > keep) return 0.;
-  vec3 k = hash3(c + 57.3);
   vec2 d = (f - .15 - .7 * h.xy) * cell;
+  float d2 = dot(d, d);
+  float maxR = size * 4.5;
+  if (d2 > maxR * maxR) return 0.;
+  vec3 k = hash3(c + 57.3);
   float bright = .22 + .78 * k.x * k.x * k.x;
   float twinkle = .8 + .2 * sin(uTime * (.6 + 2.2 * k.y) + 6.2831 * k.z);
   float s = size * (.75 + .6 * bright);
-  return bright * twinkle * exp(-dot(d, d) / (s * s));
+  return bright * twinkle * exp(-d2 / (s * s));
 }
 
 void main() {
   vec2 px = here();
+  if (uFade <= .001 || px.y < uFrom - 40.) { outColor = vec4(0., 0., 0., 1.); return; }
   float b = length(px - uHole.xy) / uHole.z;
+  if (b <= CRIT) { outColor = vec4(0., 0., 0., 1.); return; }
   vec3 push = wave(px);
-  vec3 col = vec3(0.);
-  if (b > CRIT) {
-    vec2 o = lens(px, 7.) + push.xy - uView * .5;
-    float light = stars(o + uDrift * .35, 38., .42, .74) * .5
-                + stars(o * .96 + uDrift * .7 + 900., 92., .42, .92) * .85
-                + stars(o * .9 + uDrift * 1.2 + 4000., 230., .40, 1.35) * 1.5;
-    col = vec3(.80, 1., .91) * light * (1. + 1.6 * push.z) * smoothstep(CRIT, CRIT + .25, b);
-  }
+  vec2 o = lens(px, 7.) + push.xy - uView * .5;
+  float light = stars(o + uDrift * .35, 38., .42, .74) * .5
+              + stars(o * .96 + uDrift * .7 + 900., 92., .42, .92) * .85
+              + stars(o * .9 + uDrift * 1.2 + 4000., 230., .40, 1.35) * 1.5;
+  if (light <= 0.) { outColor = vec4(0., 0., 0., 1.); return; }
+  vec3 col = vec3(.80, 1., .91) * light * (1. + 1.6 * push.z) * smoothstep(CRIT, CRIT + .25, b);
   outColor = vec4((1. - exp(-1.9 * col)) * uFade * smoothstep(uFrom - 40., uFrom + 220., px.y), 1.);
 }`;
 

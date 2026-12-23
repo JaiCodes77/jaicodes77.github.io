@@ -23,6 +23,7 @@ export function Yappie() {
   const level = useRef(0);
   const bars = useRef<number[]>([]);
   const carry = useRef(0);
+  const idleDrawn = useRef("");
   const text = useRef<HTMLParagraphElement>(null);
   const remember = useGlide(text, { duration: 800 });
 
@@ -48,17 +49,18 @@ export function Yappie() {
     },
   );
 
-  const { begin, finish } = hold;
+  const act = useRef({ begin: hold.begin, finish: hold.finish });
+  act.current = { begin: hold.begin, finish: hold.finish };
   useEffect(() => {
     if (!inView) return;
     const down = (e: KeyboardEvent) => {
-      if (e.key !== "Alt") return finish(true);
+      if (e.key !== "Alt") return act.current.finish(true);
       if (e.repeat) return;
       e.preventDefault();
-      begin();
+      act.current.begin();
     };
-    const up = (e: KeyboardEvent) => e.key === "Alt" && finish();
-    const blur = () => finish(true);
+    const up = (e: KeyboardEvent) => e.key === "Alt" && act.current.finish();
+    const blur = () => act.current.finish(true);
     addEventListener("keydown", down);
     addEventListener("keyup", up);
     addEventListener("blur", blur);
@@ -67,13 +69,17 @@ export function Yappie() {
       removeEventListener("keyup", up);
       removeEventListener("blur", blur);
     };
-  });
+  }, [inView]);
   useEffect(() => () => clearInterval(timer.current), []);
 
   useCanvas(canvas, (ctx, w, h, dt, t) => {
     const talking = phase === "talk" && heard < speech.length;
+    const quietNow = !talking && level.current < 0.002 && bars.current.every((v) => v < 0.002);
+    const sizeKey = `${w}x${h}`;
+    if (quietNow && idleDrawn.current === sizeKey) return;
     const syllable = Math.abs(Math.sin(t * 7.3) * Math.sin(t * 2.9 + 1)) * 0.8 + 0.2 * Math.random();
     level.current += ((talking ? syllable : 0) - level.current) * (1 - Math.exp(-dt * (talking ? 22 : 7)));
+    if (!talking && level.current < 0.001) level.current = 0;
     const n = Math.ceil(w / BAR / 2) + 1;
     carry.current += dt * 60;
     while (carry.current > 1) {
@@ -98,6 +104,7 @@ export function Yappie() {
       }
       ctx.stroke();
     }
+    idleDrawn.current = quietNow ? sizeKey : "";
   });
 
   const said = speech.slice(0, heard);

@@ -4,7 +4,7 @@ import { discFrag } from "./disc";
 import { lettersFrag } from "./letters";
 import { lightPaths, paths } from "./lightPaths";
 import { meteorFrag, meteorVert, skyFrag } from "./sky";
-import { cover, discard, link, target, texture, uniforms, type Target } from "./webgl";
+import { compile, cover, discard, finalize, target, texture, uniforms, type PendingProgram, type Target } from "./webgl";
 
 export type View = {
   vw: number; vh: number; quality: number; time: number;
@@ -25,19 +25,37 @@ export type View = {
   } | null;
 };
 
+type ParallelExt = { COMPLETION_STATUS_KHR: number };
+
 /** Draws the whole scene back to front: stars, shooting stars, letters, then the hole that bends them. */
 export function createStage(gl: WebGL2RenderingContext) {
-  const sky = link(gl, cover, skyFrag);
-  const streak = link(gl, meteorVert, meteorFrag, ["aAt", "aLook"]);
-  const stone = link(gl, cover, lettersFrag);
-  const disc = link(gl, cover, discFrag);
+  // Start compiling all shaders upfront so ANGLE can compile them in parallel off the main thread.
+  const pending: Record<"sky" | "streak" | "stone" | "disc", PendingProgram> = {
+    sky: compile(gl, cover, skyFrag),
+    streak: compile(gl, meteorVert, meteorFrag, ["aAt", "aLook"]),
+    stone: compile(gl, cover, lettersFrag),
+    disc: compile(gl, cover, discFrag),
+  };
   const bloom = createBloom(gl);
-  if (!sky || !streak || !stone || !disc || !bloom) return null;
-  const on = { sky: uniforms(gl, sky), streak: uniforms(gl, streak), stone: uniforms(gl, stone), disc: uniforms(gl, disc) };
+  const allPending = [pending.sky, pending.streak, pending.stone, pending.disc, ...bloom.pending];
+  const parallel = gl.getExtension("KHR_parallel_shader_compile") as ParallelExt | null;
+
+  let state: "pending" | "ready" | "failed" = "pending";
+  let sky: WebGLProgram | null = null;
+  let streak: WebGLProgram | null = null;
+  let stone: WebGLProgram | null = null;
+  let disc: WebGLProgram | null = null;
+  let on = {
+    sky: {} as Record<string, WebGLUniformLocation | null>,
+    streak: {} as Record<string, WebGLUniformLocation | null>,
+    stone: {} as Record<string, WebGLUniformLocation | null>,
+    disc: {} as Record<string, WebGLUniformLocation | null>,
+  };
 
   const screen = gl.createVertexArray();
+  const screenBuf = gl.createBuffer();
   gl.bindVertexArray(screen);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bindBuffer(gl.ARRAY_BUFFER, screenBuf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -57,6 +75,31 @@ export function createStage(gl: WebGL2RenderingContext) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, paths.width, paths.height, 0, gl.RG, gl.FLOAT, lightPaths());
 
   let scene: Target | null = null;
+
+  const checkReady = () => {
+    if (state !== "pending") return state;
+    if (parallel) {
+      for (const p of allPending) {
+        if (!gl.getProgramParameter(p.program, parallel.COMPLETION_STATUS_KHR)) return "pending";
+      }
+    }
+    sky = finalize(gl, pending.sky);
+    streak = finalize(gl, pending.streak);
+    stone = finalize(gl, pending.stone);
+    disc = finalize(gl, pending.disc);
+    if (!sky || !streak || !stone || !disc || !bloom.finalize()) {
+      state = "failed";
+      return state;
+    }
+    on = {
+      sky: uniforms(gl, sky),
+      streak: uniforms(gl, streak),
+      stone: uniforms(gl, stone),
+      disc: uniforms(gl, disc),
+    };
+    state = "ready";
+    return state;
+  };
 
   /** Limits drawing to a box in css px. False when none of it is on screen. */
   const clip = (v: View, left: number, top: number, right: number, bottom: number) => {
@@ -85,24 +128,47 @@ export function createStage(gl: WebGL2RenderingContext) {
 
   return {
     shower,
+    ready: checkReady,
 
     resize(width: number, height: number) {
       if (scene) discard(gl, scene);
-      scene = target(gl, width, height);
+      scene = target(gl, width, height, "scene");
       bloom.resize(width, height);
     },
 
     draw(v: View) {
-      if (!scene) return;
+      if (!scene || state !== "ready") return;
       const { hole, letters } = v;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.buffer);
-      gl.viewport(0, 0, scene.width, scene.height);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.disable(gl.BLEND);
       gl.bindVertexArray(screen);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, table);
       gl.activeTexture(gl.TEXTURE0);
+
+      // When the flat stone covers the entire screen (uGas === 0 and no letters), sky is occluded
+      // and emissive alpha is 0 everywhere, so draw the disc directly to the canvas and skip sky + bloom.
+      if (!letters && v.disc && v.disc.gas <= 0.001) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, scene.width, scene.height);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.disable(gl.BLEND);
+        const u = on.disc;
+        gl.useProgram(disc);
+        share(u, v);
+        gl.uniform1f(u.uSpin, v.disc.spin);
+        gl.uniform1f(u.uTilt, hole.tilt);
+        gl.uniform1f(u.uReach, v.disc.reach);
+        gl.uniform1f(u.uPower, v.disc.power);
+        gl.uniform1f(u.uGas, v.disc.gas);
+        gl.uniform1f(u.uWind, v.disc.wind);
+        gl.uniform1f(u.uSink, v.disc.sink);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return;
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.buffer);
+      gl.viewport(0, 0, scene.width, scene.height);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
 
       if (v.sky) {
         gl.useProgram(sky);
@@ -184,6 +250,21 @@ export function createStage(gl: WebGL2RenderingContext) {
       }
 
       bloom.draw(scene, v.glow);
+    },
+
+    dispose() {
+      if (scene) discard(gl, scene);
+      scene = null;
+      bloom.dispose();
+      if (sky) gl.deleteProgram(sky);
+      if (streak) gl.deleteProgram(streak);
+      if (stone) gl.deleteProgram(stone);
+      if (disc) gl.deleteProgram(disc);
+      gl.deleteTexture(table);
+      gl.deleteBuffer(buffer);
+      gl.deleteBuffer(screenBuf);
+      gl.deleteVertexArray(trails);
+      gl.deleteVertexArray(screen);
     },
   };
 }

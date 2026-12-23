@@ -40,12 +40,15 @@ export function Office() {
     const t = task.current;
     t.quiet ??= still();
     const light = (x: number, y: number, r: number, strength: number, tint = "120,255,190") => {
-      const g = ctx.createRadialGradient((x / 100) * w, (y / 100) * h, 0, (x / 100) * w, (y / 100) * h, r * w);
+      const cx = (x / 100) * w;
+      const cy = (y / 100) * h;
+      const rad = r * w;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
       g.addColorStop(0, `rgba(${tint},${strength})`);
       g.addColorStop(0.35, `rgba(${tint},${strength * 0.32})`);
       g.addColorStop(1, `rgba(${tint},0)`);
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
     };
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
@@ -98,7 +101,7 @@ export function Office() {
   return (
     <figure className="office">
       <div className="office-picture">
-        <img src="/proxies/hq.webp" width={1882} height={1346} alt="The PROXIES office at night: five hexagonal rooms joined by lit green bridges" />
+        <img src="/proxies/hq.webp" width={1882} height={1346} decoding="async" alt="The PROXIES office at night: five hexagonal rooms joined by lit green bridges" />
         <canvas ref={ref} aria-hidden="true" />
         {rooms.map((r, i) => (
           <button

@@ -35,7 +35,7 @@ section:focus { outline: none; }
 @property --wide { syntax: "<percentage>"; inherits: false; initial-value: 125%; }
 @property --squeeze { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
 .stretch:active { --squeeze: 58%; transition: --squeeze 0.8s var(--out); }
-.stretch { transition: --squeeze 1.1s var(--spring); font-stretch: calc(var(--wide) - var(--squeeze)); font-weight: 720; letter-spacing: -0.035em; line-height: 0.92; white-space: nowrap; margin-left: -0.04em; }
+.stretch { contain: layout style; transition: --squeeze 1.1s var(--spring); font-stretch: calc(var(--wide) - var(--squeeze)); font-weight: 720; letter-spacing: -0.035em; line-height: 0.92; white-space: nowrap; margin-left: -0.04em; }
 h3 { font-size: 1.25rem; font-stretch: 112%; font-weight: 680; letter-spacing: -0.01em; }
 
 @supports (animation-timeline: view()) {
@@ -60,7 +60,7 @@ h3 { font-size: 1.25rem; font-stretch: 112%; font-weight: 680; letter-spacing: -
 .proxies-top .project-text, .work-top .project-text { margin-left: auto; width: min(34rem, 100%); }
 .proxies-top { position: relative; z-index: 1; }
 .office { margin: clamp(-2rem, -1vw, 0rem) auto 0; width: min(100%, 1080px); }
-.office-picture { position: relative; }
+.office-picture { position: relative; will-change: transform; }
 .office-picture img { width: 100%; height: auto; }
 .office-picture canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: screen; }
 .office-picture button {

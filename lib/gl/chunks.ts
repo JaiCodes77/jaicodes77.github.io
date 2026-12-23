@@ -40,6 +40,7 @@ vec2 lens(vec2 px, float far) {
 
 // Letting go sends out a ripple. xy: how far it shoves things as it passes, z: how much it lights them.
 vec3 wave(vec2 px) {
+  if (uPulse.z > 8.) return vec3(0.);
   vec2 d = px - uPulse.xy;
   float l = max(length(d), 1.);
   float w = (l - uPulse.z * 1100.) / 67.;
@@ -53,16 +54,33 @@ uniform vec2 uPointer;
 uniform float uHold;
 uniform float uUnit;     // css px per stone cell
 
-float hash1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+float hash1(float p) {
+  p = fract(p * .1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * .1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
 vec2 hash2(vec2 p) {
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453);
+  vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
 }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
+  vec2 i = floor(p), f = p - i;
   f = f * f * (3. - 2. * f);
-  return mix(mix(hash2(i).x, hash2(i + vec2(1, 0)).x, f.x),
-             mix(hash2(i + vec2(0, 1)).x, hash2(i + vec2(1, 1)).x, f.x), f.y);
+  return mix(mix(hash12(i), hash12(i + vec2(1., 0.)), f.x),
+             mix(hash12(i + vec2(0., 1.)), hash12(i + vec2(1., 1.)), f.x), f.y);
+}
+vec2 noise2(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  f = f * f * (3. - 2. * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1., 0.)), f.x),
+             mix(hash2(i + vec2(0., 1.)), hash2(i + vec2(1., 1.)), f.x), f.y);
 }
 
 vec2 grain(vec2 px) { return (px - uView * .5) / uUnit + vec2(3.7, 1.3); }
@@ -70,15 +88,19 @@ vec2 grain(vec2 px) { return (px - uView * .5) / uUnit + vec2(3.7, 1.3); }
 // Smooth distance to the nearest growth centre. Malachite grows in rings around these.
 float field(vec2 p, vec2 pointer) {
   vec2 q = p + (vec2(noise(p * 1.1 + uTime * .05), noise(p * 1.1 + 9.2 - uTime * .04)) - .5) * .6;
-  q += (vec2(noise(q * 2.9 + 3.), noise(q * 2.9 + 17.)) - .5) * .17;
-  vec2 cell = floor(q), f = fract(q);
+  q += (noise2(q * 2.9 + 3.) - .5) * .17;
+  vec2 cell = floor(q), f = q - cell;
   float s = 0.;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec2 g = vec2(x, y);
     vec2 c = .5 + .4 * sin(uTime * .11 + 6.2831 * hash2(cell + g));
-    s += max(0., exp(-7. * length((g + c - f) * vec2(1., 1.22))) - 4.53e-4);
+    vec2 d = (g + c - f) * vec2(1., 1.22);
+    float d2 = dot(d, d);
+    if (d2 < 1.21) s += exp(-7. * sqrt(d2)) - 4.53e-4;
   }
-  s += (.9 + 2.2 * uHold) * exp(-7. * length(q - (p - pointer) * .12 - pointer));
+  vec2 dp = q - (p - pointer) * .12 - pointer;
+  float dp2 = dot(dp, dp);
+  if (dp2 < 2.25) s += (.9 + 2.2 * uHold) * exp(-7. * sqrt(dp2));
   return -log(s + 1.5e-4) / 7.;
 }
 
